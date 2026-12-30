@@ -5,60 +5,61 @@ const esc = v => String(v ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};
 const load = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d } catch { return d } };
 const save = (k, v) => localStorage.setItem(k, JSON.stringify(v));
 const opts = (o, sel) => Object.entries(o).map(([v, t]) => `<option value="${esc(v)}"${v === (sel ?? '') ? ' selected' : ''}>${esc(t)}</option>`).join('');
-const cfg = window.TASKFLOW;
-if (!cfg.url.startsWith('http') || !window.supabase) { auth.hidden = false; auth.textContent = 'Configure o arquivo config.js (veja o README) e recarregue com internet.'; return }
-const db = supabase.createClient(cfg.url, cfg.key);
-let user, S, syncing = false, channel;
-const key = () => 'tf:' + user.id;
+let user, S, cfg, syncing = false, problem = '';
+const key = () => `tf2:${cfg.repo}:${user.id}`.toLowerCase();
 const persist = () => save(key(), S);
-const names = () => Object.fromEntries(S.members.map(m => [m.user_id, m.display_name]));
-const me = () => S.members.find(m => m.user_id === user.id);
-const run = async p => { const r = await p; if (r.error) throw r.error; return r.data };
-
-function status() {
-  const n = S.queue.length, f = S.failed.length;
-  $('#net').textContent = (navigator.onLine ? 'Online' : 'Offline') + (n ? `, ${n} a enviar` : '') + (f ? `, ${f} recusada(s)` : '');
+const names = () => Object.fromEntries(S.members.map(m => [m, m]));
+async function api(path, opt = {}) {
+  const r = await fetch('https://api.github.com' + path, { ...opt, cache: 'no-store', headers: { Authorization: 'Bearer ' + cfg.token, Accept: 'application/vnd.github+json' } });
+  if (!r.ok) throw Object.assign(new Error(r.status === 401 ? 'Token inválido ou vencido. Saia e entre com um novo.' : 'GitHub recusou o acesso (' + r.status + ')'), { status: r.status });
+  return r.json();
 }
-async function sync() {
-  if (syncing || !user || !navigator.onLine) return status();
-  syncing = true; const uid = user.id, s = S;
-  let ok = false;
+const b64 = t => { let o = ''; for (const b of new TextEncoder().encode(t)) o += String.fromCharCode(b); return btoa(o) };
+const unb64 = t => new TextDecoder().decode(Uint8Array.from(atob(t.replace(/\s/g, '')), c => c.charCodeAt(0)));
+async function read() {
   try {
-    // sem sessão válida, nada é enviado nem apagado do aparelho
-    const { data: { session } } = await db.auth.getSession();
-    if (session?.user.id !== uid) return;
-    while (s.queue.length) {
-      const o = s.queue[0], t = db.from('tasks');
-      const r = await (o.op === 'insert' ? t.insert(o.data) : o.op === 'update' ? t.update(o.data).eq('id', o.id) : t.delete().eq('id', o.id));
-      if (r.error && !(o.op === 'insert' && r.error.code === '23505')) {
-        // Sem código Postgres ou sessão expirada: tenta de novo depois
-        if (!r.error.code || r.status === 401 || r.status >= 500) throw r.error;
-        s.failed.push({ ...o, error: r.error.message }); alert('O servidor recusou uma alteração: ' + r.error.message);
-      }
-      s.queue.shift(); save('tf:' + uid, s);
-    }
-    const m = await run(db.from('members').select('*'));
-    const mine = m.find(x => x.user_id === uid && (!s.team || x.team_id === s.team.id)) || m.find(x => x.user_id === uid);
-    if (!mine) { s.team = null; s.members = []; s.tasks = [] }
-    else {
-      s.team = await run(db.from('teams').select('*').eq('id', mine.team_id).single());
-      s.members = m.filter(x => x.team_id === mine.team_id);
-      const rows = [];
-      for (let i = 0; ; i += 1000) { const p = await run(db.from('tasks').select('*').eq('team_id', mine.team_id).order('created_at').order('id').range(i, i + 999)); rows.push(...p); if (p.length < 1000) break }
-      // reaplica o que ainda não foi enviado
-      s.tasks = s.queue.reduce(apply, rows);
-    }
-    if (user?.id === uid) { persist(); s.team ? render() : onboarding() }
-    ok = true;
-  } catch (e) { console.warn(e) }
-  finally { syncing = false; if (user) status(); if (ok && user && S.queue.length) setTimeout(sync, 50) }
+    const f = await api(`/repos/${cfg.repo}/contents/tarefas.json`);
+    const content = f.content || (await api(`/repos/${cfg.repo}/git/blobs/${f.sha}`)).content;
+    const tasks = JSON.parse(unb64(content)).tasks;
+    if (!Array.isArray(tasks)) throw new Error('tarefas.json está inválido');
+    return { sha: f.sha, tasks };
+  } catch (e) { if (e.status === 404) return { tasks: [] }; throw e }
 }
 function apply(list, o) {
-  if (o.op === 'insert') return [...list.filter(t => t.id !== o.data.id), o.data];
+  const log = [{ at: o.at, by: o.by, action: o.op === 'insert' ? 'criou a tarefa' : o.data?.status ? 'mudou o status' : 'editou a tarefa' }];
+  if (o.op === 'insert') return [...list.filter(t => t.id !== o.data.id), { ...o.data, log }];
   if (o.op === 'delete') return list.filter(t => t.id !== o.id);
-  return list.map(t => t.id === o.id ? { ...t, ...o.data } : t);
+  return list.map(t => t.id === o.id ? { ...t, ...o.data, log: [...log, ...(t.log || [])].slice(0, 20) } : t);
 }
-function change(o) { S.queue.push(o); S.tasks = apply(S.tasks, o); persist(); render(); sync() }
+function status() {
+  const n = S.queue.length;
+  $('#net').textContent = (navigator.onLine ? 'Online' : 'Offline') + (n ? `, ${n} a enviar` : '') + (problem ? `. ${problem}` : '');
+}
+async function sync() {
+  if (!user) return;
+  if (syncing || !navigator.onLine) return status();
+  syncing = true; const s = S, k = key();
+  let ok = false;
+  try {
+    let remote = await read();
+    for (let tries = 0; s.queue.length; ) {
+      const sent = s.queue.slice(), tasks = sent.reduce(apply, remote.tasks);
+      try {
+        const r = await api(`/repos/${cfg.repo}/contents/tarefas.json`, { method: 'PUT', body: JSON.stringify({ message: `TaskFlow: ${sent.length} alteração(ões) de ${sent[0].by}`, content: b64(JSON.stringify({ tasks }, null, 1)), sha: remote.sha }) });
+        s.queue.splice(0, sent.length); save(k, s); remote = { sha: r.content.sha, tasks };
+      } catch (e) {
+        if (![409, 422].includes(e.status) || ++tries > 4) throw e;
+        remote = await read(); // alguém salvou antes: reaplica sobre a versão nova
+      }
+    }
+    s.tasks = s.queue.reduce(apply, remote.tasks);
+    try { s.members = (await api(`/repos/${cfg.repo}/assignees?per_page=100`)).map(u => u.login) } catch {}
+    ok = true; problem = '';
+    if (S === s && user) { persist(); render() }
+  } catch (e) { problem = e.message }
+  finally { syncing = false; if (user) { status(); if (ok && S.queue.length) setTimeout(sync, 1000) } }
+}
+function change(o) { Object.assign(o, { by: user.id, at: Date.now() }); S.queue.push(o); S.tasks = apply(S.tasks, o); persist(); render(); sync() }
 
 function render() {
   auth.hidden = true; $('#app').hidden = false;
@@ -86,7 +87,7 @@ function edit(t) {
   ${area('links', 'Links (um por linha, começando com https://)')}<div id="ls" class="row"></div>
   ${f('phone', 'WhatsApp com DDI e DDD (ex.: 5547999999999)', 'tel')}${area('message', 'Mensagem')}
   <div class="row"><button type="button" id="wa">Abrir WhatsApp</button><button type="button" id="cm">Copiar mensagem</button><button type="button" id="cl">Copiar links</button></div>
-  <div class="row"><button class="p">Salvar tarefa</button>${t && (me()?.role === 'admin' || t.created_by === user.id) ? '<button type="button" id="del">Excluir</button>' : ''}${t ? '<button type="button" id="hi">Ver histórico</button>' : ''}</div><div id="h"></div></form>`);
+  <div class="row"><button class="p">Salvar tarefa</button>${t ? '<button type="button" id="del">Excluir</button>' : ''}${t ? '<button type="button" id="hi">Ver histórico</button>' : ''}</div><div id="h"></div></form>`);
   const form = $('#f'), val = n => form.elements[n].value.trim();
   const links = () => val('links').split(/\s+/).filter(x => /^https?:\/\//i.test(x));
   const showLinks = () => $('#ls').innerHTML = links().map(u => `<a href="${esc(u)}" target="_blank" rel="noopener noreferrer">${esc(u.slice(0, 45))}</a>`).join('');
@@ -101,70 +102,46 @@ function edit(t) {
       if (!t || x !== (t[n] ?? (n === 'assignee' || n === 'due' ? null : ''))) data[n] = x;
     }
     dlg.close();
-    if (!t) change({ op: 'insert', data: { id: crypto.randomUUID(), team_id: S.team.id, created_by: user.id, ...data } });
+    if (!t) change({ op: 'insert', data: { id: crypto.randomUUID(), created_by: user.id, ...data } });
     else if (Object.keys(data).length) change({ op: 'update', id: t.id, data });
   };
   if (!t) return;
   if ($('#del')) $('#del').onclick = () => { if (confirm('Excluir esta tarefa?')) { dlg.close(); change({ op: 'delete', id: t.id }) } };
-  $('#hi').onclick = async () => {
-    const r = await db.from('history').select('*').eq('task_id', t.id).order('id', { ascending: false }).limit(30);
-    $('#h').innerHTML = r.error ? 'Histórico disponível apenas online.' : r.data.map(h => `<p>${new Date(h.at).toLocaleString('pt-BR')}: ${esc(names()[h.user_id] || 'Ex-membro')} ${esc(h.action)}</p>`).join('') || 'Sem registros ainda.';
-  };
+  $('#hi').onclick = () => $('#h').innerHTML = (t.log || []).map(h => `<p>${new Date(h.at).toLocaleString('pt-BR')}: ${esc(h.by)} ${esc(h.action)}</p>`).join('') || 'Sem registros ainda.';
 }
-async function team() {
-  const admin = me()?.role === 'admin', n = S.tasks;
-  modal(`<h2>${esc(S.team.name)}</h2>${S.members.map(m => `<div class="row"><span>${esc(m.display_name)} (${m.role === 'admin' ? 'administrador' : 'membro'}), ${n.filter(t => t.assignee === m.user_id && t.status !== 'done').length} em aberto</span><button data-see="${m.user_id}">Ver tarefas</button>${admin && m.user_id !== user.id ? `<button data-role="${m.user_id}">${m.role === 'admin' ? 'Tornar membro' : 'Tornar admin'}</button><button data-rm="${m.user_id}">Remover</button>` : ''}</div>`).join('')}<div id="inv"></div>`);
+function team() {
+  modal(`<h2>Equipe</h2>${S.members.map(m => `<div class="row"><span>${esc(m)}, ${S.tasks.filter(t => t.assignee === m && t.status !== 'done').length} em aberto</span><button data-see="${esc(m)}">Ver tarefas</button></div>`).join('')}<p><a href="https://github.com/${esc(cfg.repo)}/settings/access" target="_blank" rel="noopener">Adicionar ou remover pessoas no GitHub</a></p>`);
   dlg.querySelectorAll('[data-see]').forEach(b => b.onclick = () => { $('#fa').value = b.dataset.see; dlg.close(); render() });
-  const rpc = async (fn, args) => { try { await run(db.rpc(fn, args)); await sync(); team() } catch (e) { alert(e.message) } };
-  dlg.querySelectorAll('[data-role]').forEach(b => b.onclick = () => rpc('set_role', { t: S.team.id, u: b.dataset.role, r: S.members.find(m => m.user_id === b.dataset.role).role === 'admin' ? 'member' : 'admin' }));
-  dlg.querySelectorAll('[data-rm]').forEach(b => b.onclick = () => confirm('Remover este membro?') && rpc('remove_member', { t: S.team.id, u: b.dataset.rm }));
-  if (admin) { const r = await db.from('invites').select('code').eq('team_id', S.team.id).single(); if (r.data && $('#inv')) $('#inv').innerHTML = `<p>Para cadastrar alguém, envie o endereço do app e este código de convite:<br><b>${esc(r.data.code)}</b></p>` }
-}
-function onboarding() {
-  $('#app').hidden = true; auth.hidden = false;
-  if ($('#ob')) return;
-  auth.innerHTML = `<form id="ob"><h1>Sua equipe</h1><label>Seu nome<input name="me" required maxlength="60"></label><label>Nome da nova equipe<input name="team" maxlength="60"></label><label>Ou código de convite<input name="code"></label><div class="row"><button class="p">Continuar</button></div></form>`;
-  $('#ob').onsubmit = async e => {
-    e.preventDefault(); const f = e.target.elements;
-    try {
-      if (f.code.value.trim()) await run(db.rpc('join_team', { c: f.code.value.trim(), n: f.me.value }));
-      else await run(db.rpc('create_team', { t: f.team.value, n: f.me.value }));
-      sync();
-    } catch (x) { alert(x.message) }
-  };
 }
 function login() {
   $('#app').hidden = true; auth.hidden = false; dlg.close();
-  auth.innerHTML = `<form id="lg"><h1>TaskFlow</h1><label>E-mail<input name="email" type="email" required></label><label>Senha (mínimo 8 caracteres)<input name="password" type="password" minlength="8" required></label><div class="row"><button class="p" value="in">Entrar</button><button value="up">Criar conta</button></div></form>`;
+  auth.innerHTML = `<form id="lg"><h1>TaskFlow</h1><label>Repositório de dados (dono/nome)<input name="repo" required pattern="[^/\\s]+/[^/\\s]+" value="${esc(load('tf2:repo', ''))}"></label><label>Seu token do GitHub<input name="token" type="password" required autocomplete="off"></label><div class="row"><button class="p">Entrar</button></div></form>`;
   $('#lg').onsubmit = async e => {
-    e.preventDefault(); const c = Object.fromEntries(new FormData(e.target));
-    const up = e.submitter?.value === 'up';
-    const r = up ? await db.auth.signUp({ ...c, options: { emailRedirectTo: location.href.split('#')[0] } }) : await db.auth.signInWithPassword(c);
-    if (r.error) alert(r.error.message); else if (up && !r.data.session) alert('Confirme seu e-mail e depois entre.');
+    e.preventDefault(); const f = e.target.elements;
+    cfg = { repo: f.repo.value.trim(), token: f.token.value.trim() };
+    try {
+      const u = await api('/user'), r = await api('/repos/' + cfg.repo);
+      if (!r.private) throw new Error('Use um repositório PRIVADO para as tarefas.');
+      if (!r.permissions?.push) throw new Error('Sua conta não pode gravar nesse repositório.');
+      cfg.login = u.login; save('tf2:session', cfg); save('tf2:repo', cfg.repo); start();
+    } catch (x) { alert(x.message) }
   };
 }
-function start(u) {
-  if (user?.id === u.id) return;
-  user = u; save('tf:last', { id: u.id });
-  S = load(key(), { team: null, members: [], tasks: [], queue: [], failed: [] });
-  S.team ? render() : (auth.hidden = false, auth.textContent = navigator.onLine ? 'Carregando...' : 'Conecte-se à internet no primeiro acesso.');
-  sync();
-  channel = db.channel('tf').on('postgres_changes', { event: '*', schema: 'public' }, () => { clearTimeout(start.t); start.t = setTimeout(sync, 400) }).subscribe();
+function start() {
+  user = { id: cfg.login };
+  S = load(key(), { members: [cfg.login], tasks: [], queue: [] });
+  render(); sync();
 }
-db.auth.onAuthStateChange((ev, s) => setTimeout(() => {
-  if (s) start(s.user);
-  else if (!navigator.onLine && load('tf:last')) start(load('tf:last'));
-  else { user = null; channel && db.removeChannel(channel); channel = null; login() }
-}));
 $('#new').onclick = () => edit();
 $('#teamBtn').onclick = team;
-$('#out').onclick = async () => {
+$('#out').onclick = () => {
   if (S.queue.length && !confirm('Há alterações não enviadas. Elas ficam neste aparelho até você entrar de novo. Sair?')) return;
-  localStorage.removeItem('tf:last'); await db.auth.signOut({ scope: 'local' });
+  localStorage.removeItem('tf2:session'); user = null; problem = ''; login();
 };
 $('#board').onclick = e => { const c = e.target.closest('.card'); if (c) edit(S.tasks.find(t => t.id === c.dataset.id)) };
 ['q', 'fa', 'fp', 'fs'].forEach(i => $('#' + i).oninput = render);
 addEventListener('online', sync); addEventListener('offline', () => user && status());
-addEventListener('focus', sync); setInterval(sync, 30000);
+addEventListener('focus', sync); setInterval(() => document.hidden || sync(), 20000);
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
+cfg = load('tf2:session'); cfg ? start() : login();
 })();

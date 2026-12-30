@@ -1,5 +1,6 @@
 <!doctype html><html lang="pt-BR"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>TaskFlow</title>
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; connect-src 'self' https://api.github.com https://cdn.jsdelivr.net">
 <meta name="theme-color" content="#7c6ee6"><link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon-192.png"><link rel="apple-touch-icon" href="icon-192.png">
 <style>
@@ -25,6 +26,5 @@ label{display:block;margin:9px 0;color:var(--mut)}label>*{display:block;width:10
 <div class="bar"><input id="q" type="search" placeholder="Pesquisar tarefas" aria-label="Pesquisar"><select id="fa" aria-label="Responsável"></select><select id="fp" aria-label="Prioridade"><option value="">Todas as prioridades</option><option value="alta">Alta</option><option value="media">Média</option><option value="baixa">Baixa</option></select><select id="fs" aria-label="Status"></select></div>
 <div id="board"></div></div>
 <dialog id="dlg"></dialog>
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/sortablejs@1.15.2/Sortable.min.js"></script>
-<script src="config.js"></script><script src="app.js"></script></body></html>
+<script src="app.js"></script></body></html>
