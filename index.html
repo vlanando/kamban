@@ -1,0 +1,30 @@
+<!doctype html><html lang="pt-BR"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>TaskFlow</title>
+<meta name="theme-color" content="#7c6ee6"><link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon-192.png"><link rel="apple-touch-icon" href="icon-192.png">
+<style>
+:root{--bg:#f4f5fd;--card:#fff;--ink:#25264a;--mut:#656787;--pri:#6655d6;--lil:#e9e5ff;--sky:#dff0ff;--mint:#e0f5ea;--line:#e0e1f0}
+*{box-sizing:border-box}body{margin:0;font:15px/1.45 system-ui,sans-serif;background:var(--bg);color:var(--ink);padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}
+input,select,textarea,button{font:inherit;color:inherit;border:1px solid var(--line);border-radius:10px;padding:9px 11px;background:#fff;max-width:100%}
+button{cursor:pointer}.p{background:var(--pri);color:#fff;border-color:var(--pri)}
+header,.bar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;padding:10px 16px}h1{margin:0 auto 0 0;font-size:21px;color:var(--pri)}
+.bar input{flex:1;min-width:180px}
+#board{display:grid;grid-template-columns:repeat(3,minmax(260px,1fr));gap:12px;padding:0 16px 24px;overflow-x:auto}
+.col{border-radius:18px;padding:10px;background:var(--lil)}.col:nth-child(2){background:var(--sky)}.col:nth-child(3){background:var(--mint)}
+h2{font-size:15px;margin:4px 6px 10px}.list{min-height:120px}
+.card{background:var(--card);border-radius:13px;padding:12px;margin-bottom:8px;cursor:grab;width:100%;text-align:left;display:block;border:0;border-left:4px solid #9fb4f5}
+.card.alta{border-left-color:#e0607e}.card.media{border-left-color:#e8a84a}.card small{display:block;color:var(--mut)}.late{color:#b4234a!important;font-weight:600}
+dialog{border:0;border-radius:18px;width:min(560px,94vw);max-height:92dvh;padding:18px;color:var(--ink)}dialog::backdrop{background:#25264a66}
+label{display:block;margin:9px 0;color:var(--mut)}label>*{display:block;width:100%;color:var(--ink)}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px;align-items:center}
+#auth{max-width:360px;margin:8vh auto;padding:22px;background:#fff;border-radius:18px}[hidden]{display:none!important}
+</style></head><body>
+<main id="auth" hidden></main>
+<div id="app" hidden>
+<header><h1>TaskFlow</h1><span id="net" role="status"></span><button id="new" class="p">Nova tarefa</button><button id="teamBtn">Equipe</button><button id="out">Sair</button></header>
+<div class="bar"><input id="q" type="search" placeholder="Pesquisar tarefas" aria-label="Pesquisar"><select id="fa" aria-label="Responsável"></select><select id="fp" aria-label="Prioridade"><option value="">Todas as prioridades</option><option value="alta">Alta</option><option value="media">Média</option><option value="baixa">Baixa</option></select><select id="fs" aria-label="Status"></select></div>
+<div id="board"></div></div>
+<dialog id="dlg"></dialog>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/sortablejs@1.15.2/Sortable.min.js"></script>
+<script src="config.js"></script><script src="app.js"></script></body></html>
